@@ -32,7 +32,8 @@ internal data class Connection(val endpoint: String, val simulator: String) {
             connection.readTimeout = 5_000
             connection.requestMethod = method
             connection.setRequestProperty("Authorization", "Bearer $simulator")
-            if (connection.responseCode != 200) throw IOException("HTTP ${connection.responseCode}")
+            val status = connection.responseCode
+            if (status != 200) throw HttpStatusException(status)
             return connection.inputStream.bufferedReader().use { it.readText() }
         } finally {
             connection.disconnect()
@@ -48,6 +49,8 @@ internal data class Connection(val endpoint: String, val simulator: String) {
         }
     }
 }
+
+internal class HttpStatusException(val statusCode: Int) : IOException("HTTP $statusCode")
 
 internal class ConnectionStore(context: Context) {
     private val preferences = context.getSharedPreferences("connection", Context.MODE_PRIVATE)

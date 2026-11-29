@@ -14,7 +14,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import org.json.JSONArray
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -22,6 +21,7 @@ class MainActivity : Activity() {
     private val network = Executors.newSingleThreadExecutor()
     private val timer = Runnable { refresh() }
     private lateinit var store: ConnectionStore
+    private lateinit var probes: ProbePoller
     private lateinit var statusView: TextView
     private var connection: Connection? = null
     private var generation = 0
@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = ConnectionStore(this)
+        probes = ProbePoller(this)
         connection = runCatching { store.load() }.getOrNull()
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -73,26 +74,29 @@ class MainActivity : Activity() {
         inFlight = true
         val revision = generation
         network.execute {
-            val result = runCatching { runProbes(target) }
+            val result = runCatching { probes.poll(target) }
             main.post {
                 inFlight = false
                 if (!foreground || revision != generation) {
                     if (foreground) refresh()
                     return@post
                 }
-                statusView.text = if (result.isSuccess) "台架连接正常" else "台架通信失败"
+                statusView.text = result.fold(
+                    onSuccess = { status ->
+                        buildList {
+                            add("台架连接正常")
+                            if (status.confirmed > 0) add("回执已确认 ${status.confirmed} 条")
+                            if (status.unavailable > 0) add("探针已结束 ${status.unavailable} 条")
+                        }.joinToString("\n")
+                    },
+                    onFailure = { failure ->
+                        when ((failure as? HttpStatusException)?.statusCode) {
+                            401, 403 -> "台架令牌未获授权"
+                            else -> "台架通信或记录失败，将重试"
+                        }
+                    },
+                )
                 main.postDelayed(timer, 30_000)
-            }
-        }
-    }
-
-    private fun runProbes(target: Connection) {
-        val pending = JSONArray(target.request("/v1/sim/probes"))
-        for (index in 0 until pending.length()) {
-            val id = pending.getJSONObject(index).getString("probe_id")
-            if (id.matches(Regex("[A-Za-z0-9_.:-]{1,128}")) && id != "." && id != "..") {
-                // 台架探针仅回送收到的标识。
-                target.request("/v1/sim/probes/$id/receipt", "POST")
             }
         }
     }
