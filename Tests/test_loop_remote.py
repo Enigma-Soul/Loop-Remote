@@ -1,6 +1,6 @@
 import json
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -18,8 +18,6 @@ class RemoteTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.credentials = self.root / "credentials.json"
         self.devices = {
-            "ios": {"token": "i" * 32, "roles": ["upload"]},
-            "reader": {"token": "r" * 32, "roles": ["read"]},
             "watch": {"token": "w" * 32, "roles": ["sim-watch"]},
             "control": {"token": "c" * 32, "roles": ["sim-control"]},
             "importer": {"token": "b" * 32, "roles": ["import"]},
@@ -36,45 +34,28 @@ class RemoteTests(unittest.TestCase):
             base_url="https://testserver",
         )
 
-    def test_monitoring(self):
+    def test_remote_monitoring_routes_removed(self):
         client = self.client()
-        read = self.headers("reader")
-        upload = self.headers("ios")
-        status = "/v1/status"
-        telemetry = "/v1/telemetry"
+        watch = self.headers("watch")
+        self.assertEqual(client.get("/v1/status", headers=watch).status_code, 404)
+        self.assertEqual(client.post("/v1/telemetry", headers=watch).status_code, 404)
+        with database(self.root / "loop.db") as con:
+            tables = con.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            self.assertEqual({row["name"] for row in tables}, {"probes"})
+
+    def test_probe_requires_https_and_valid_role(self):
+        client = self.client()
+        url = "/v1/sim/probes"
+        watch = self.headers("watch")
         self.assertEqual(
-            client.get("http://testserver" + status, headers=read).status_code, 400
-        )
-        self.assertEqual(client.get(status, headers=upload).status_code, 403)
-        self.assertEqual(client.get(status, headers=read).json()["state"], "missing")
-        now = datetime.now(UTC)
-        reading = {
-            "event_id": "older",
-            "source": "ios",
-            "glucose_mg_dl": 110,
-            "measured_at": (now - timedelta(hours=1)).isoformat(),
-        }
-        self.assertTrue(
-            client.post(telemetry, json=reading, headers=upload).json()["accepted"]
-        )
-        self.assertEqual(client.get(status, headers=read).json()["state"], "stale")
-        newer = {**reading, "event_id": "newer", "measured_at": now.isoformat()}
-        self.assertTrue(
-            client.post(telemetry, json=newer, headers=upload).json()["accepted"]
-        )
-        self.assertFalse(
-            client.post(telemetry, json=reading, headers=upload).json()["accepted"]
-        )
-        conflict = {**reading, "glucose_mg_dl": 120}
-        self.assertEqual(
-            client.post(telemetry, json=conflict, headers=upload).status_code, 409
+            client.get("http://testserver" + url, headers=watch).status_code, 400
         )
         self.assertEqual(
-            client.get(status, headers=read).json()["reading"]["event_id"], "newer"
+            client.get(url, headers=self.headers("control")).status_code, 403
         )
-        del self.devices["reader"]
+        del self.devices["watch"]
         self.credentials.write_text(json.dumps(self.devices), encoding="utf-8")
-        self.assertEqual(client.get(status, headers=read).status_code, 401)
+        self.assertEqual(client.get(url, headers=watch).status_code, 401)
 
     def test_probe_receipts_and_expiry(self):
         client = self.client()

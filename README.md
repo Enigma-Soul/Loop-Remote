@@ -1,6 +1,6 @@
 # Loop Server
 
-Loop Server 是一个 Python HTTPS 服务，用于接收血糖遥测、提供监看状态和回送台架测试探针。它还提供独立运行的 Nightscout 桥接服务，可将标准化读数持久化排队后写入 Nightscout。
+Loop Server 是一个 Python HTTPS 服务，用于接收和回送台架测试探针。它还提供独立运行的 Nightscout 桥接服务，可将标准化读数持久化排队后写入 Nightscout。
 
 ## 本地启动
 
@@ -18,7 +18,7 @@ uv run python main.py loop --cert dev.pem --key dev-key.pem --credentials loop-c
 {
   "watch-test": {
     "token": "替换为命令生成的随机令牌",
-    "roles": ["read"]
+    "roles": ["sim-watch"]
   }
 }
 ```
@@ -27,13 +27,9 @@ uv run python main.py loop --cert dev.pem --key dev-key.pem --credentials loop-c
 
 | 接口 | 角色 | 用途 |
 | --- | --- | --- |
-| `POST /v1/telemetry` | `upload` | 提交 `event_id`、`source`、带时区的 `measured_at` 和 `glucose_mg_dl` |
-| `GET /v1/status` | `read` | 查询最新血糖、数据年龄和状态 |
 | `POST /v1/sim/probes` | `sim-control` | 提交 `probe_id`、`watch_id` 和可选的 `ttl_seconds` |
 | `GET /v1/sim/probes` | `sim-watch` | 获取发给当前设备的待处理探针 |
 | `POST /v1/sim/probes/{id}/receipt` | `sim-watch` | 确认探针回执 |
-
-重复的遥测按设备和事件 ID 去重。状态按照读数采集时间计算。
 
 ## Nightscout 桥接
 

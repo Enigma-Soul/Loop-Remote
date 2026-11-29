@@ -21,15 +21,6 @@ bearer = HTTPBearer(auto_error=False)
 logger = logging.getLogger(__name__)
 
 
-class Reading(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    event_id: Identifier
-    source: Identifier
-    measured_at: AwareDatetime
-    glucose_mg_dl: Annotated[float, Field(gt=0, le=1000)]
-
-
 class Probe(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -135,51 +126,11 @@ def check_time(measured_at):
 
 def configure_loop(app, db, auth):
     with database(db) as con:
-        con.executescript("""
-            CREATE TABLE IF NOT EXISTS readings (
-                device TEXT, event_id TEXT, measured REAL, payload TEXT,
-                PRIMARY KEY (device, event_id)
-            );
-            CREATE INDEX IF NOT EXISTS readings_measured ON readings(measured DESC);
+        con.execute("""
             CREATE TABLE IF NOT EXISTS probes (
                 probe_id TEXT PRIMARY KEY, watch_id TEXT, expires REAL, received REAL
-            );
+            )
         """)
-
-    @app.post("/v1/telemetry")
-    def upload(reading: Reading, device: str = Depends(auth("upload"))):
-        check_time(reading.measured_at)
-        payload = reading.model_copy(
-            update={"measured_at": reading.measured_at.astimezone(UTC)}
-        ).model_dump_json()
-        with database(db) as con:
-            inserted = con.execute(
-                "INSERT OR IGNORE INTO readings VALUES (?, ?, ?, ?)",
-                (device, reading.event_id, reading.measured_at.timestamp(), payload),
-            ).rowcount
-            if not inserted:
-                previous = con.execute(
-                    "SELECT payload FROM readings WHERE device=? AND event_id=?",
-                    (device, reading.event_id),
-                ).fetchone()
-                if previous["payload"] != payload:
-                    raise HTTPException(409, "Event already has a different payload")
-        return {"accepted": bool(inserted)}
-
-    @app.get("/v1/status")
-    def status(device: str = Depends(auth("read"))):
-        with database(db) as con:
-            row = con.execute(
-                "SELECT measured, payload FROM readings ORDER BY measured DESC, rowid DESC LIMIT 1"
-            ).fetchone()
-        if row is None:
-            return {"state": "missing", "reading": None, "age_seconds": None}
-        age = max(0, int(datetime.now(UTC).timestamp() - row["measured"]))
-        return {
-            "state": "stale" if age >= 900 else "current",
-            "reading": json.loads(row["payload"]),
-            "age_seconds": age,
-        }
 
     @app.post("/v1/sim/probes")
     def create_probe(probe: Probe, device: str = Depends(auth("sim-control"))):
