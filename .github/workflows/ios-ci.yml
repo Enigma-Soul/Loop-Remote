@@ -36,6 +36,9 @@ jobs:
         with:
           path: workspace/Loop
           persist-credentials: false
+      - name: Apply dependency compatibility patches
+        working-directory: workspace
+        run: git -C MedtrumKit apply "$PWD/Loop/Scripts/Patches/medtrumkit-ios16.patch"
       - name: Build for iPhone
         working-directory: workspace
         run: |
