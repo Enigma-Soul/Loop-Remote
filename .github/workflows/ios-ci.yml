@@ -41,6 +41,7 @@ jobs:
         run: |
           git -C MedtrumKit apply "$PWD/Loop/Scripts/Patches/medtrumkit-ios16.patch"
           git -C LoopSupport apply "$PWD/Loop/Scripts/Patches/loopsupport-ios16.patch"
+          git -C OmnipodKit apply "$PWD/Loop/Scripts/Patches/omnipodkit-ios16.patch"
       - name: Build for iPhone
         working-directory: workspace
         run: |
