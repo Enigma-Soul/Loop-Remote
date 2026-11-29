@@ -21,6 +21,7 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
     private var scanner: BluetoothLeScanner? = null
     private var scan: ScanCallback? = null
     private var gatt: BluetoothGatt? = null
+    private var timeout: Runnable? = null
     private var generation = 0
 
     fun start(name: String) {
@@ -59,9 +60,9 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
             activeScanner.startScan(filters, settings, callback)
             onStatus("正在扫描 $name")
-            main.postDelayed({
+            scheduleTimeout(12_000) {
                 if (generation == revision && scan === callback) finish("扫描超时，未找到 $name")
-            }, 12_000)
+            }
         } catch (_: SecurityException) {
             finish("蓝牙扫描或连接权限不可用")
         } catch (_: IllegalStateException) {
@@ -77,11 +78,10 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
                     when {
                         status != BluetoothGatt.GATT_SUCCESS -> finish("蓝牙连接失败（$status）")
                         newState == BluetoothProfile.STATE_CONNECTED -> {
-                            main.removeCallbacksAndMessages(null)
                             onStatus("OrangeLink BLE 已连接 · 仅连通性测试")
-                            main.postDelayed({
+                            scheduleTimeout(5_000) {
                                 if (generation == revision) finish("BLE 测试成功，连接已释放")
-                            }, 5_000)
+                            }
                         }
                         newState == BluetoothProfile.STATE_DISCONNECTED -> finish("蓝牙已断开")
                     }
@@ -95,9 +95,9 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
                 return
             }
             onStatus("正在连接 OrangeLink")
-            main.postDelayed({
+            scheduleTimeout(12_000) {
                 if (generation == revision) finish("蓝牙连接超时")
-            }, 12_000)
+            }
         } catch (_: SecurityException) {
             finish("蓝牙连接权限不可用")
         }
@@ -121,12 +121,18 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
 
     private fun release() {
         generation++
-        main.removeCallbacksAndMessages(null)
+        timeout?.let(main::removeCallbacks)
+        timeout = null
         stopScan()
         gatt?.let { connection ->
             runCatching { connection.disconnect() }
             runCatching { connection.close() }
         }
         gatt = null
+    }
+
+    private fun scheduleTimeout(delay: Long, action: () -> Unit) {
+        timeout?.let(main::removeCallbacks)
+        timeout = Runnable(action).also { main.postDelayed(it, delay) }
     }
 }
