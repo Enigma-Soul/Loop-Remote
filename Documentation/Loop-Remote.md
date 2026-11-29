@@ -26,7 +26,7 @@ uv run python main.py loop --cert dev.pem --key dev-key.pem --credentials loop-c
 ## iOS 与手表
 
 - 在 macOS 和 Xcode 上构建 Loop，通过受管理应用配置下发字符串键 `LoopRemoteURL`、`LoopRemoteUploadToken`。URL 填 HTTPS 基址，令牌使用 `upload` 角色。启用后，Loop 在已有的血糖同步触发点上传读数。整批确认后保存同步游标，服务器按设备和读数 ID 去重。
-- 在 `Loop-Watch` 中使用 Android SDK 35、JDK 17 和 Gradle 8.9 或兼容版本运行 `gradle :app:assembleDebug`。安装至目标国行手表后，在连接设置输入服务端基址和读取令牌。台架测试时另填模拟令牌。手表前台每 30 秒更新，采集时间超过 15 分钟标记为过期。
+- 国行 OPPO 客户端及其构建说明位于 `feature/loop-watch` 分支。
 - 向 `POST /v1/sim/probes` 提交 `probe_id`、`watch_id` 及可选的 `ttl_seconds`。手表轮询后提交回执。用相同消息重试创建请求可查询原过期时间和回执时间，时间值均为 Unix 秒。
 
 ## 硅基动感健康桥接
