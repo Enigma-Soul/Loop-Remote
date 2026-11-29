@@ -99,12 +99,6 @@ public struct SettingsView: View {
 
                     supportSection
 
-                    Section {
-                        NavigationLink("远程台架测试") {
-                            RemoteSimulationView()
-                        }
-                    }
-
                     if let profileExpiration = BuildDetails.default.profileExpiration, FeatureFlags.profileExpirationSettingsViewEnabled {
                         appExpirationSection(profileExpiration: profileExpiration)
                     }
