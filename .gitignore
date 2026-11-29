@@ -1,0 +1,4 @@
+Loop-Watch/.gradle/
+Loop-Watch/.kotlin/
+Loop-Watch/**/build/
+Loop-Watch/local.properties
