@@ -1,0 +1,43 @@
+name: App Group Diagnostics
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/app-group-diagnostics.yml
+      - Tools/AppGroupDiagnostics/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build unsigned iOS 16.3 diagnostic app
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/diagnostics/Payload/AppGroupDiagnostics.app"
+          mkdir -p "$app"
+          cp Tools/AppGroupDiagnostics/Info.plist "$app/Info.plist"
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos swiftc \
+            -sdk "$sdk" -target arm64-apple-ios16.3 -parse-as-library -O \
+            -module-name AppGroupDiagnostics -Xlinker -no_adhoc_codesign \
+            Tools/AppGroupDiagnostics/AppGroupDiagnosticsApp.swift -o "$app/AppGroupDiagnostics"
+          test "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = 16.3
+          xcrun vtool -show-build "$app/AppGroupDiagnostics" | awk '
+            $1 == "platform" && $2 == "IOS" { ios = 1 }
+            $1 == "minos" && $2 == "16.3" { minimum = 1 }
+            END { exit !(ios && minimum) }'
+          ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/diagnostics/Payload" "$RUNNER_TEMP/AppGroupDiagnostics-unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/AppGroupDiagnostics-unsigned.ipa"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: app-group-diagnostics-ios16.3
+          path: ${{ runner.temp }}/AppGroupDiagnostics-unsigned.ipa
+          if-no-files-found: error

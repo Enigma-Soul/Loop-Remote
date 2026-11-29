@@ -5,10 +5,14 @@ on:
     branches: [main, develop]
     paths-ignore:
       - '**/*.md'
+      - .github/workflows/app-group-diagnostics.yml
+      - Tools/AppGroupDiagnostics/**
   pull_request:
     branches: [main, develop]
     paths-ignore:
       - '**/*.md'
+      - .github/workflows/app-group-diagnostics.yml
+      - Tools/AppGroupDiagnostics/**
   workflow_dispatch:
 
 permissions:
