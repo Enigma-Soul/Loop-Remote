@@ -1,0 +1,83 @@
+name: Unsigned iOS build
+
+on:
+  push:
+    branches: [main, develop]
+    paths-ignore:
+      - '**/*.md'
+      - .github/workflows/app-group-diagnostics.yml
+      - Tools/AppGroupDiagnostics/**
+  pull_request:
+    branches: [main, develop]
+    paths-ignore:
+      - '**/*.md'
+      - .github/workflows/app-group-diagnostics.yml
+      - Tools/AppGroupDiagnostics/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out build workspace
+        uses: actions/checkout@v5
+        with:
+          repository: LoopKit/LoopWorkspace
+          ref: 913a8254202369d6c54e48f24801d79a7ecfc0dc
+          path: workspace
+          persist-credentials: false
+      - name: Check out workspace dependencies
+        working-directory: workspace
+        run: |
+          git config submodule.Loop.update none
+          git submodule update --init --recursive --jobs 8
+      - name: Check out Loop-Remote source
+        uses: actions/checkout@v5
+        with:
+          path: workspace/Loop
+          persist-credentials: false
+      - name: Apply dependency compatibility patches
+        working-directory: workspace
+        run: |
+          git -C MedtrumKit apply "$PWD/Loop/Scripts/Patches/medtrumkit-ios16.patch"
+          git -C LoopSupport apply "$PWD/Loop/Scripts/Patches/loopsupport-ios16.patch"
+          git -C OmnipodKit apply "$PWD/Loop/Scripts/Patches/omnipodkit-ios16.patch"
+      - name: Build for iPhone
+        working-directory: workspace
+        run: |
+          xcodebuild -version
+          xcodebuild \
+            -workspace LoopWorkspace.xcworkspace \
+            -scheme LoopWorkspace \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/loop-build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY= \
+            IPHONEOS_DEPLOYMENT_TARGET=16.3 \
+            MAIN_APP_BUNDLE_IDENTIFIER=com.enigmasoul.loopremote \
+            build
+      - name: Verify iOS 16.3 deployment targets
+        run: |
+          python3 workspace/Loop/Scripts/check-ios-deployment.py \
+            "$RUNNER_TEMP/loop-build/Build/Products/Release-iphoneos/Loop.app" 16.3
+      - name: Package unsigned IPA
+        run: |
+          app="$RUNNER_TEMP/loop-build/Build/Products/Release-iphoneos/Loop.app"
+          test -f "$app/Info.plist"
+          test ! -e "$app/_CodeSignature"
+          test ! -e "$app/embedded.mobileprovision"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/Loop.app"
+          ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/Loop-unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Loop-unsigned.ipa"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: loop-ios-unsigned
+          path: ${{ runner.temp }}/Loop-unsigned.ipa
+          if-no-files-found: error

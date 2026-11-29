@@ -1,0 +1,39 @@
+--- a/OmnipodKit/PumpManagerUI/Views/OmniSettingsView.swift
++++ b/OmnipodKit/PumpManagerUI/Views/OmniSettingsView.swift
+@@ -739,7 +739,7 @@
+         .onDisappear {
+             rileyLinkListDataSource.isScanningEnabled = false
+         }
+-        .onChange(of: viewModel.podKeepAlivePreference) { oldValue, newValue in
++        .onChange(of: viewModel.podKeepAlivePreference) { newValue in
+             rileyLinkListDataSource.isScanningEnabled = (newValue == .rileyLink)
+         }
+         .alert(isPresented: $viewModel.alertIsPresented, content: { alert(for: viewModel.activeAlert!) })
+--- a/OmnipodKit/PumpManagerUI/Views/SilencePodSelectionView.swift
++++ b/OmnipodKit/PumpManagerUI/Views/SilencePodSelectionView.swift
+@@ -123,7 +123,7 @@
+             .padding(self.horizontalSizeClass == .regular ? .bottom : [])
+             .background(Color(UIColor.secondarySystemGroupedBackground).shadow(radius: 5))
+         }
+-        .onChange(of: preference) { _, _ in
++        .onChange(of: preference) { _ in
+             /// Clear endTimeValue on any change of preference for hopefully a more consistent UX experience
+             endTimeValue = nil
+         }
+@@ -301,7 +301,7 @@
+                 )
+                 .labelsHidden()
+                 .monospacedDigit()
+-                .onChange(of: pickerDate) { _, newValue in
++                .onChange(of: pickerDate) { newValue in
+                     applyRollingChange(newValue)
+                 }
+             }
+@@ -316,6 +316,6 @@
+                 .buttonStyle(.plain)
+             }
+         }
+-        .onChange(of: selection) { _, newValue in
++        .onChange(of: selection) { newValue in
+             syncFromBinding(newValue)
+         }

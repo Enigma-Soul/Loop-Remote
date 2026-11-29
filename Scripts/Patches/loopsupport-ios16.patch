@@ -1,0 +1,11 @@
+--- a/LoopSupportKitUI/IssueReport/SendIssueReportView.swift
++++ b/LoopSupportKitUI/IssueReport/SendIssueReportView.swift
+@@ -115,7 +115,7 @@
+             }
+         }
+         .disabled(isSending)
+-        .onChange(of: photoSelection) { _, items in
++        .onChange(of: photoSelection) { items in
+             loadScreenshots(items)
+         }
+         .alert(LocalizedString("Report Submitted", comment: "Title of the alert after an issue report was submitted"), isPresented: Binding(get: { sentReportID != nil }, set: { if !$0 { sentReportID = nil } })) {

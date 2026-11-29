@@ -86,3 +86,12 @@ Loop\ Widget\ Extension/DerivedAssets.xcassets/*
 Loop/DerivedAssetsOverride.xcassets
 WatchApp/DerivedAssetsOverride.xcassets
 Loop\ Widget\ Extension/DerivedAssetsOverride.xcassets
+
+# Loop-Remote
+.venv/
+.uv-cache/
+.ruff_cache/
+__pycache__/
+Loop-Watch/.gradle/
+Loop-Watch/**/build/
+Loop-Watch/local.properties

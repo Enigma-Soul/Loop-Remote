@@ -362,7 +362,8 @@ struct GlucoseLiveActivityConfiguration: Widget {
     ) -> some View {
         Circle()
             .trim(from: context.state.isCloseLoop ? 0 : 0.2, to: 1)
-            .stroke(getLoopColor(context.state.lastCompleted), lineWidth: size/4.5)
+            .stroke(style: StrokeStyle(lineWidth: size / 4.5))
+            .fill(getLoopColor(context.state.lastCompleted))
             .rotationEffect(Angle(degrees: -126))
             .frame(width: size, height: size)
     }
