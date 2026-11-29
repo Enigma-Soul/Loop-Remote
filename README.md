@@ -16,6 +16,12 @@ adb install -r .\app-debug.apk
 
 打开应用的「连接设置」，填写可从手表访问的 HTTPS 基址和具有 `sim-watch` 权限的台架令牌。调试构建允许使用已安装到手表的测试 CA。服务端的设置说明在 [loop-server 分支](https://github.com/Enigma-Soul/Loop-Remote/tree/loop-server)。
 
+## OrangeLink 蓝牙连通性
+
+使用独立台架上的 OrangeLink，在手表上打开「测试 OrangeLink 蓝牙」，授权蓝牙权限并输入设备实际广播的名称。手表按该名称扫描，连接成功后约 5 秒释放连接。也可点击「断开蓝牙测试」立即停止。
+
+该测试只建立 BLE 连接。HTTPS 探针仍由手表应用内的模拟器处理，两项结果分别显示。
+
 ## 本地构建
 
 使用 JDK 17、Android SDK Platform 35、Build Tools 34.0.0 及 Gradle 8.14.2。

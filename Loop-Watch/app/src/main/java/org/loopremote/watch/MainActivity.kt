@@ -1,8 +1,11 @@
 package org.loopremote.watch
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.DialogInterface
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var store: ConnectionStore
     private lateinit var probes: ProbePoller
     private lateinit var statusView: TextView
+    private lateinit var bluetoothCheck: BluetoothCheck
     private var connection: Connection? = null
     private var generation = 0
     private var foreground = false
@@ -45,6 +49,20 @@ class MainActivity : Activity() {
             text = "连接设置"
             setOnClickListener { configure() }
         })
+        val bluetoothStatus = TextView(this).apply {
+            gravity = Gravity.CENTER
+            text = "OrangeLink 蓝牙未测试"
+        }
+        bluetoothCheck = BluetoothCheck(this) { bluetoothStatus.text = it }
+        body.addView(bluetoothStatus)
+        body.addView(Button(this).apply {
+            text = "测试 OrangeLink 蓝牙"
+            setOnClickListener { requestBluetoothCheck() }
+        })
+        body.addView(Button(this).apply {
+            text = "断开蓝牙测试"
+            setOnClickListener { bluetoothCheck.stop() }
+        })
         setContentView(ScrollView(this).apply { addView(body) })
         statusView.text = if (connection == null) "请配置服务器" else "正在连接"
     }
@@ -58,7 +76,42 @@ class MainActivity : Activity() {
     override fun onStop() {
         foreground = false
         main.removeCallbacks(timer)
+        bluetoothCheck.stop()
         super.onStop()
+    }
+
+    private fun requestBluetoothCheck() {
+        val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        val missing = required.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) configureBluetoothCheck()
+        else requestPermissions(missing.toTypedArray(), BLUETOOTH_CHECK_PERMISSION)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != BLUETOOTH_CHECK_PERMISSION) return
+        if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+            configureBluetoothCheck()
+        } else {
+            Toast.makeText(this, "蓝牙测试需要扫描和连接权限", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun configureBluetoothCheck() {
+        val name = EditText(this).apply {
+            setSingleLine()
+            setText("OrangeLink")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("输入 OrangeLink 的蓝牙名称")
+            .setView(name)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("扫描并连接") { _, _ -> bluetoothCheck.start(name.text.toString().trim()) }
+            .show()
     }
 
     override fun onDestroy() {
@@ -137,5 +190,9 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    private companion object {
+        const val BLUETOOTH_CHECK_PERMISSION = 10
     }
 }
