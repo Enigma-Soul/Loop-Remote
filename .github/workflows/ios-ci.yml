@@ -49,8 +49,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY= \
+            IPHONEOS_DEPLOYMENT_TARGET=16.3 \
             MAIN_APP_BUNDLE_IDENTIFIER=com.enigmasoul.loopremote \
             build
+      - name: Verify iOS 16.3 deployment targets
+        run: |
+          python3 workspace/Loop/Scripts/check-ios-deployment.py \
+            "$RUNNER_TEMP/loop-build/Build/Products/Release-iphoneos/Loop.app" 16.3
       - name: Package unsigned IPA
         run: |
           app="$RUNNER_TEMP/loop-build/Build/Products/Release-iphoneos/Loop.app"

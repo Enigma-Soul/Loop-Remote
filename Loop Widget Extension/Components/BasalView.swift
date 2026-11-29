@@ -21,7 +21,8 @@ struct BasalView: View {
             BasalRateView(percent: percent)
                 .overlay(
                     BasalRateView(percent: percent)
-                        .stroke(isOld ? Color(UIColor.systemGray3) : Color("insulin"), lineWidth: 2)
+                        .stroke(style: StrokeStyle(lineWidth: 2))
+                        .fill(isOld ? Color(UIColor.systemGray3) : Color("insulin"))
                 )
                 .foregroundColor((isOld ? Color(UIColor.systemGray3) : Color("insulin")).opacity(0.5))
                 .frame(width: 44, height: 22)

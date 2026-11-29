@@ -17,7 +17,8 @@ struct BasalViewActivity: View {
             BasalRateView(percent: percent)
                 .overlay(
                     BasalRateView(percent: percent)
-                        .stroke(Color("insulin"), lineWidth: 2)
+                        .stroke(style: StrokeStyle(lineWidth: 2))
+                        .fill(Color("insulin"))
                 )
                 .foregroundColor(Color("insulin").opacity(0.5))
                 .frame(width: 44, height: 22)
