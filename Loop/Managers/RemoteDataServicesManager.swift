@@ -6,9 +6,11 @@
 //  Copyright © 2016 Nathan Racklyeft. All rights reserved.
 //
 
-import os.log
+import CryptoKit
 import Foundation
+import HealthKit
 import LoopKit
+import os.log
 
 enum RemoteDataType: String, CaseIterable {
     case alert = "Alert"
@@ -130,6 +132,17 @@ final class RemoteDataServicesManager {
 
     private let glucoseStore: GlucoseStore
 
+    private let loopRemoteQueue = DispatchQueue(label: "com.loopremote.glucose")
+    private let loopRemoteSession = URLSession(
+        configuration: {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForResource = 12
+            return config
+        }(),
+        delegate: LoopRemoteNoRedirect(),
+        delegateQueue: nil
+    )
+
     private let cgmEventStore: CgmEventStore
 
     private let insulinDeliveryStore: InsulinDeliveryStore
@@ -180,6 +193,9 @@ final class RemoteDataServicesManager {
     }
 
     func triggerUpload(for triggeringType: RemoteDataType) {
+        if triggeringType == .glucose {
+            uploadLoopRemoteGlucose()
+        }
         let uploadTypes = [triggeringType] + failedUploads.map { $0.remoteDataType }
 
         log.debug("RemoteDataType %{public}@ triggering uploads for: %{public}@", triggeringType.rawValue, String(describing: uploadTypes.map { $0.debugDescription}))
@@ -221,6 +237,93 @@ final class RemoteDataServicesManager {
                 continuation.resume(returning: ())
             }
         }
+    }
+}
+
+private final class LoopRemoteNoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+extension RemoteDataServicesManager {
+    private func uploadLoopRemoteGlucose() {
+        guard delegate?.shouldSyncToRemoteService != false,
+              let config = UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed"),
+              let rawURL = config["LoopRemoteURL"] as? String,
+              let base = URL(string: rawURL),
+              base.scheme == "https", base.host != nil, base.user == nil, base.password == nil,
+              base.query == nil, base.fragment == nil,
+              let token = config["LoopRemoteUploadToken"] as? String, token.count >= 32
+        else { return }
+
+        let url = base.appendingPathComponent("v1").appendingPathComponent("telemetry")
+        let destination = SHA256.hash(data: Data("\(url.absoluteString)\n\(token)".utf8))
+        let destinationID = destination.map { String(format: "%02x", $0) }.joined()
+        loopRemoteQueue.async {
+            let defaults = UserDefaults.standard
+            let anchorKey = "LoopRemoteGlucoseAnchor"
+            let saved = defaults.dictionary(forKey: anchorKey)
+            let previousAnchor = (saved?["destination"] as? String == destinationID)
+                ? (saved?["anchor"] as? [String: Any]).flatMap(GlucoseStore.QueryAnchor.init(rawValue:))
+                : nil
+            let queryAnchor = previousAnchor ?? GlucoseStore.QueryAnchor()
+            let done = DispatchSemaphore(value: 0)
+            let batch = Locked<(GlucoseStore.QueryAnchor, [StoredGlucoseSample])?>(nil)
+            self.glucoseStore.executeGlucoseQuery(fromQueryAnchor: queryAnchor, limit: 50) { result in
+                defer { done.signal() }
+                guard case .success(let anchor, let readings) = result else { return }
+                batch.mutate { $0 = (anchor, readings) }
+            }
+            done.wait()
+            guard let (anchor, readings) = batch.value else { return }
+
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            for reading in readings {
+                guard self.sendLoopRemoteReading(reading, to: url, token: token, formatter: formatter) else {
+                    self.log.error("Loop-Remote glucose upload failed")
+                    return
+                }
+            }
+            let hasMore = readings.count == 50 && queryAnchor != anchor
+            defaults.set(["destination": destinationID, "anchor": anchor.rawValue], forKey: anchorKey)
+            if hasMore {
+                self.uploadLoopRemoteGlucose()
+            }
+        }
+    }
+
+    private func sendLoopRemoteReading(_ reading: StoredGlucoseSample, to url: URL,
+                                       token: String, formatter: ISO8601DateFormatter) -> Bool {
+        let value = reading.quantity.doubleValue(for: .milligramsPerDeciliter)
+        guard value.isFinite, value > 0, value <= 1000 else { return true }
+        let timestamp = formatter.string(from: reading.startDate)
+        let identity = "\(reading.provenanceIdentifier)/\(reading.syncIdentifier ?? "")/\(timestamp)/\(value)"
+        let digest = SHA256.hash(data: Data(identity.utf8))
+        let payload: [String: Any] = [
+            "event_id": digest.map { String(format: "%02x", $0) }.joined(),
+            "source": "loop-ios",
+            "measured_at": timestamp,
+            "glucose_mg_dl": value
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return false }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let sent = DispatchSemaphore(value: 0)
+        let accepted = Locked(false)
+        loopRemoteSession.uploadTask(with: request, from: body) { _, response, _ in
+            accepted.mutate { $0 = (response as? HTTPURLResponse)?.statusCode == 200 }
+            sent.signal()
+        }.resume()
+        sent.wait()
+        return accepted.value
     }
 }
 
