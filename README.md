@@ -28,8 +28,20 @@ uv run python main.py loop --cert dev.pem --key dev-key.pem --credentials loop-c
 | 接口 | 角色 | 用途 |
 | --- | --- | --- |
 | `POST /v1/sim/probes` | `sim-control` | 提交 `probe_id`、`watch_id` 和可选的 `ttl_seconds` |
-| `GET /v1/sim/probes` | `sim-watch` | 获取发给当前设备的待处理探针 |
+| `GET /v1/sim/probes/{id}` | `sim-control` | 查询单条探针状态 |
+| `GET /v1/sim/probes` | `sim-watch` | 获取尚未记录送达、未确认且未过期的探针 |
+| `POST /v1/sim/probes/{id}/delivery` | `sim-watch` | 在本机模拟前记录手表送达，首次写入返回 `first_delivery: true` |
 | `POST /v1/sim/probes/{id}/receipt` | `sim-watch` | 确认探针回执 |
+
+创建和查询接口均返回 `probe_id`、`watch_id`、`accepted`、`expires`、`delivered`、`received` 和 `state`。时间字段使用 Unix 秒。尚无送达或确认记录时，对应字段为 `null`。送达接口重试会返回原始 `delivered` 时间及 `first_delivery: false`。已有回执也可重复查询。
+
+- `pending` 表示服务器已受理，尚未记录送达。
+- `delivered` 表示手表已记录送达，模拟回执仍在等待。
+- `confirmed` 表示服务器已收到模拟回执。
+- `expired` 表示探针过期前没有记录送达或收到回执。
+- `unknown` 表示探针已过期，已记录送达但服务器未收到回执。
+
+首次打开旧版数据库时会自动补充状态字段。旧记录的受理时间使用迁移时已知的时间上界，原始回执保留。
 
 ## Nightscout 桥接
 

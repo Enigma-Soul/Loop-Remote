@@ -86,6 +86,109 @@ class RemoteTests(unittest.TestCase):
             client.post(url + "/late/receipt", headers=watch).status_code, 410
         )
 
+    def test_probe_status_distinguishes_delivery_from_receipt(self):
+        client = self.client()
+        url = "/v1/sim/probes"
+        control = self.headers("control")
+        watch = self.headers("watch")
+        request = {"probe_id": "first", "watch_id": "watch"}
+        first = client.post(url, json=request, headers=control).json()
+        self.assertEqual(first["probe_id"], "first")
+        self.assertEqual(first["expires"] - first["accepted"], 60)
+        self.assertEqual(first["state"], "pending")
+        self.assertIsNone(first["delivered"])
+        self.assertIsNone(first["received"])
+        self.assertEqual(client.post(url, json=request, headers=control).json(), first)
+        status_url = url + "/first"
+        self.assertEqual(client.get(status_url, headers=watch).status_code, 403)
+        self.assertEqual(client.get(url + "/missing", headers=control).status_code, 404)
+        self.assertEqual(client.get(status_url, headers=control).json(), first)
+
+        self.assertEqual(
+            client.post(status_url + "/delivery", headers=control).status_code, 403
+        )
+        delivery = client.post(status_url + "/delivery", headers=watch).json()
+        self.assertTrue(delivery["first_delivery"])
+        self.assertEqual(
+            client.post(status_url + "/delivery", headers=watch).json(),
+            {**delivery, "first_delivery": False},
+        )
+        self.assertEqual(client.get(url, headers=watch).json(), [])
+        self.assertEqual(
+            client.get(status_url, headers=control).json(),
+            {**first, "state": "delivered", "delivered": delivery["delivered"]},
+        )
+
+        receipt = client.post(status_url + "/receipt", headers=watch).json()
+        with database(self.root / "loop.db") as con:
+            con.execute("UPDATE probes SET expires=0 WHERE probe_id='first'")
+        self.assertEqual(
+            client.post(status_url + "/receipt", headers=watch).json(), receipt
+        )
+        confirmed = client.get(status_url, headers=control).json()
+        self.assertEqual(confirmed["state"], "confirmed")
+        self.assertEqual(confirmed["received"], receipt["received"])
+
+    def test_expiry_distinguishes_unknown_delivery(self):
+        client = self.client()
+        url = "/v1/sim/probes"
+        control = self.headers("control")
+        watch = self.headers("watch")
+        for probe in ("delivered", "pending"):
+            client.post(
+                url, json={"probe_id": probe, "watch_id": "watch"}, headers=control
+            )
+        client.post(url + "/delivered/delivery", headers=watch)
+        with database(self.root / "loop.db") as con:
+            con.execute("UPDATE probes SET expires=0")
+        self.assertEqual(
+            client.get(url + "/delivered", headers=control).json()["state"], "unknown"
+        )
+        self.assertEqual(
+            client.get(url + "/pending", headers=control).json()["state"], "expired"
+        )
+        self.assertEqual(
+            client.post(url + "/pending/delivery", headers=watch).status_code, 410
+        )
+        self.assertEqual(
+            client.post(url + "/delivered/receipt", headers=watch).status_code, 410
+        )
+
+    def test_migrates_legacy_simulator_database(self):
+        with database(self.root / "loop.db") as con:
+            con.execute(
+                "CREATE TABLE probes (probe_id TEXT PRIMARY KEY, watch_id TEXT, "
+                "expires REAL, received REAL)"
+            )
+            future = datetime.now(UTC).timestamp() + 60
+            con.executemany(
+                "INSERT INTO probes VALUES (?, 'watch', ?, ?)",
+                [("confirmed", future, 123), ("pending", future, None)],
+            )
+        self.client()
+        client = self.client()
+        url = "/v1/sim/probes"
+        control = self.headers("control")
+        watch = self.headers("watch")
+        confirmed = client.get(url + "/confirmed", headers=control).json()
+        self.assertEqual(confirmed["received"], 123)
+        self.assertEqual(confirmed["accepted"], 123)
+        self.assertEqual(confirmed["state"], "confirmed")
+        self.assertIsNone(confirmed["delivered"])
+        self.assertEqual(
+            client.post(url + "/confirmed/delivery", headers=watch).status_code, 409
+        )
+        pending = client.get(url + "/pending", headers=control).json()
+        self.assertEqual(pending["state"], "pending")
+        self.assertLessEqual(pending["accepted"], pending["expires"])
+        self.assertEqual(
+            client.post(url + "/pending/receipt", headers=watch).status_code, 200
+        )
+        new = client.post(
+            url, json={"probe_id": "new", "watch_id": "watch"}, headers=control
+        ).json()
+        self.assertEqual(new["state"], "pending")
+
     def test_bridge_reconciles_ambiguous_write(self):
         entries = []
 

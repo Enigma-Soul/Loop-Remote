@@ -124,45 +124,104 @@ def check_time(measured_at):
         raise HTTPException(422, "Reading timestamp is in the future")
 
 
+def probe_status(row):
+    status = dict(row)
+    if row["received"] is not None:
+        state = "confirmed"
+    elif row["expires"] <= datetime.now(UTC).timestamp():
+        state = "unknown" if row["delivered"] is not None else "expired"
+    else:
+        state = "delivered" if row["delivered"] is not None else "pending"
+    return {**status, "state": state}
+
+
 def configure_loop(app, db, auth):
     with database(db) as con:
+        con.execute("BEGIN IMMEDIATE")
         con.execute("""
             CREATE TABLE IF NOT EXISTS probes (
-                probe_id TEXT PRIMARY KEY, watch_id TEXT, expires REAL, received REAL
+                probe_id TEXT PRIMARY KEY, watch_id TEXT, expires REAL, received REAL,
+                accepted REAL NOT NULL, delivered REAL
             )
         """)
+        columns = {row["name"] for row in con.execute("PRAGMA table_info(probes)")}
+        if "accepted" not in columns:
+            con.execute("ALTER TABLE probes ADD COLUMN accepted REAL")
+            # 旧表未保存受理时间，使用当时可知的最早时间上界。
+            now = datetime.now(UTC).timestamp()
+            con.execute(
+                "UPDATE probes SET accepted=MIN(expires, COALESCE(received, ?), ?)",
+                (now, now),
+            )
+        if "delivered" not in columns:
+            con.execute("ALTER TABLE probes ADD COLUMN delivered REAL")
 
     @app.post("/v1/sim/probes")
     def create_probe(probe: Probe, device: str = Depends(auth("sim-control"))):
-        expires = datetime.now(UTC).timestamp() + probe.ttl_seconds
         with database(db) as con:
+            con.execute("BEGIN IMMEDIATE")
+            now = datetime.now(UTC).timestamp()
             con.execute(
-                "INSERT OR IGNORE INTO probes VALUES (?, ?, ?, NULL)",
-                (probe.probe_id, probe.watch_id, expires),
+                "INSERT OR IGNORE INTO probes (probe_id, watch_id, expires, accepted) "
+                "VALUES (?, ?, ?, ?)",
+                (probe.probe_id, probe.watch_id, now + probe.ttl_seconds, now),
             )
             row = con.execute(
-                "SELECT watch_id, expires, received FROM probes WHERE probe_id=?",
-                (probe.probe_id,),
+                "SELECT * FROM probes WHERE probe_id=?", (probe.probe_id,)
             ).fetchone()
             if row["watch_id"] != probe.watch_id:
                 raise HTTPException(409, "Probe already belongs to another watch")
-        return dict(row)
+        return probe_status(row)
 
     @app.get("/v1/sim/probes")
     def pending(device: str = Depends(auth("sim-watch"))):
         with database(db) as con:
             rows = con.execute(
                 "SELECT probe_id, expires FROM probes "
-                "WHERE watch_id=? AND received IS NULL AND expires>? ORDER BY expires, probe_id LIMIT 20",
+                "WHERE watch_id=? AND received IS NULL AND delivered IS NULL AND expires>? "
+                "ORDER BY expires, probe_id LIMIT 20",
                 (device, datetime.now(UTC).timestamp()),
             ).fetchall()
         return [dict(row) for row in rows]
 
-    @app.post("/v1/sim/probes/{probe_id}/receipt")
-    def receipt(probe_id: str, device: str = Depends(auth("sim-watch"))):
-        now = datetime.now(UTC).timestamp()
+    @app.get("/v1/sim/probes/{probe_id}")
+    def status(probe_id: str, device: str = Depends(auth("sim-control"))):
+        with database(db) as con:
+            row = con.execute(
+                "SELECT * FROM probes WHERE probe_id=?", (probe_id,)
+            ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Probe not found")
+        return probe_status(row)
+
+    @app.post("/v1/sim/probes/{probe_id}/delivery")
+    def delivery(probe_id: str, device: str = Depends(auth("sim-watch"))):
         with database(db) as con:
             con.execute("BEGIN IMMEDIATE")
+            row = con.execute(
+                "SELECT expires, received, delivered FROM probes "
+                "WHERE probe_id=? AND watch_id=?",
+                (probe_id, device),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(404, "Probe not found")
+            if row["delivered"] is not None:
+                return {"delivered": row["delivered"], "first_delivery": False}
+            if row["received"] is not None:
+                raise HTTPException(409, "Probe already confirmed")
+            now = datetime.now(UTC).timestamp()
+            if row["expires"] <= now:
+                raise HTTPException(410, "Probe expired")
+            con.execute(
+                "UPDATE probes SET delivered=? WHERE probe_id=?", (now, probe_id)
+            )
+        return {"delivered": now, "first_delivery": True}
+
+    @app.post("/v1/sim/probes/{probe_id}/receipt")
+    def receipt(probe_id: str, device: str = Depends(auth("sim-watch"))):
+        with database(db) as con:
+            con.execute("BEGIN IMMEDIATE")
+            now = datetime.now(UTC).timestamp()
             row = con.execute(
                 "SELECT expires, received FROM probes WHERE probe_id=? AND watch_id=?",
                 (probe_id, device),
